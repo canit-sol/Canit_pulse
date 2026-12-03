@@ -154,7 +154,17 @@ export default function AdPerformanceView({ platform = "meta", theme, month, yea
           </div>
           <button 
             className="px-4 py-2 bg-red-600 text-white text-sm font-bold rounded-lg hover:bg-red-700 transition"
-            onClick={() => alert(`Please navigate to Client Settings to reconnect the ${platform === "google" ? "Google Ads" : "Meta"} Account.`)}
+            onClick={() => {
+              if (platform === "meta" && id) {
+                const backendBase =
+                  window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+                    ? ""
+                    : "https://giving-curiosity-production-08c8.up.railway.app";
+                window.location.href = `${backendBase}/api/auth/instagram/connect/portal:${id}`;
+              } else {
+                alert(`Please navigate to Admin Dashboard to reconnect the ${platform === "google" ? "Google Ads" : "Meta"} Account.`);
+              }
+            }}
           >
             {platform === "google" ? "Reconnect Google Ads" : "Reconnect Meta"}
           </button>

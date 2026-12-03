@@ -19,8 +19,13 @@ def sync_campaign_metrics_for_client(client_id: str, db: Session, start: str = N
     if not client or not client.ad_account_id:
         return False, "No ad account ID found for this client."
 
-    token = client.fb_page_token or client.ig_access_token
-    if not token:
+    from database import get_config
+    candidate_tokens = []
+    for t in [client.ig_access_token, client.fb_page_token, get_config("meta_agency_token", "")]:
+        if t and t.strip() and t.strip() not in candidate_tokens:
+            candidate_tokens.append(t.strip())
+
+    if not candidate_tokens:
         msg = "Missing Meta access token."
         client.ad_account_error = msg
         db.commit()
@@ -28,7 +33,7 @@ def sync_campaign_metrics_for_client(client_id: str, db: Session, start: str = N
 
     raw_act_id = client.ad_account_id.strip()
     act_id = raw_act_id if raw_act_id.startswith("act_") else f"act_{raw_act_id}"
-    token = token.strip()
+    token = candidate_tokens[0]
 
     if not start or not end:
         today_date = datetime.utcnow().date()
@@ -47,17 +52,22 @@ def sync_campaign_metrics_for_client(client_id: str, db: Session, start: str = N
 
     # ── Step 1: Fetch insights for the date range ──────────────
     url = f"https://graph.facebook.com/v19.0/{act_id}/insights"
-    params = {
-        "access_token": token,
-        "level": "campaign",
-        "time_range": time_range_param,
-        "fields": "campaign_id,campaign_name,spend,reach,impressions,clicks,cpc,ctr,actions,objective",
-        "limit": 500
-    }
-
     try:
-        res = requests.get(url, params=params)
-        data = res.json()
+        res = None
+        data = {}
+        for idx, cand_token in enumerate(candidate_tokens):
+            params = {
+                "access_token": cand_token,
+                "level": "campaign",
+                "time_range": time_range_param,
+                "fields": "campaign_id,campaign_name,spend,reach,impressions,clicks,cpc,ctr,actions,objective",
+                "limit": 500
+            }
+            res = requests.get(url, params=params, timeout=20)
+            data = res.json()
+            if res.status_code == 200:
+                token = cand_token
+                break
 
         if res.status_code != 200:
             error_msg = data.get("error", {}).get("message", f"Meta API Error (HTTP {res.status_code})")

@@ -650,7 +650,20 @@ export default function ClientPortal() {
   const [active, setActive] = useState<Report | null>(null);
   const activeIndex = reports.findIndex(r => r.id === active?.id);
   const [loading, setLoading] = useState(true);
-  const [activePlatform, setActivePlatform] = useState("instagram");
+  const [activePlatform, setActivePlatform] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("meta_reconnected") === "true" || params.get("meta_error")) {
+      return "ad-performance";
+    }
+    return "instagram";
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("meta_reconnected") === "true" || params.get("meta_error")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
   const theme = platformThemes[activePlatform] || platformThemes.instagram;
   const [industry, setIndustry] = useState("Wellness");
   

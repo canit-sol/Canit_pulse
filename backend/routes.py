@@ -89,8 +89,13 @@ LINKEDIN_CLIENT_ID = os.getenv("LINKEDIN_CLIENT_ID")
 LINKEDIN_CLIENT_SECRET = os.getenv("LINKEDIN_CLIENT_SECRET")
 LINKEDIN_REDIRECT_URI = os.getenv("LINKEDIN_REDIRECT_URI", "http://localhost:8000/api/auth/linkedin/callback")
 
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8081")
 IS_PRODUCTION = os.getenv("RAILWAY_ENVIRONMENT") == "production" or os.getenv("VERCEL_ENV") == "production"
+_raw_frontend_url = os.getenv("FRONTEND_URL", "").strip()
+FRONTEND_URL = (
+    _raw_frontend_url
+    if (_raw_frontend_url and not (IS_PRODUCTION and "localhost" in _raw_frontend_url))
+    else ("https://canit-pulse.vercel.app" if IS_PRODUCTION else "http://localhost:8081")
+)
 
 
 
@@ -347,6 +352,150 @@ def me(current_user: AuthIdentity = Depends(get_current_user)):
 
 # ── META OAUTH ENGINE (Self-Healing) ────────────────────
 
+def _collect_meta_assets(token: str):
+    """Fetch accessible Facebook Pages (personal + Business Manager) and Ad Accounts for a Meta User/System token."""
+    all_pages = {}
+    ad_accounts = set()
+
+    def _add_page(page_obj, source_label):
+        pid = page_obj.get("id")
+        if not pid or pid in all_pages:
+            return
+        ig = page_obj.get("instagram_business_account") or {}
+        all_pages[pid] = {
+            "fb_page_id": pid,
+            "fb_page_name": page_obj.get("name", ""),
+            "fb_page_token": page_obj.get("access_token", ""),
+            "ig_account_id": ig.get("id", ""),
+            "ig_username": ig.get("username", ""),
+            "ig_followers": ig.get("followers_count", 0),
+            "source": source_label,
+        }
+
+    # 1. Personal pages
+    try:
+        r = requests.get(
+            "https://graph.facebook.com/v22.0/me/accounts",
+            params={
+                "fields": "id,name,access_token,instagram_business_account{id,username,followers_count}",
+                "limit": "200",
+                "access_token": token,
+            },
+            timeout=12,
+        ).json()
+        for p in r.get("data", []):
+            _add_page(p, "personal")
+    except Exception as e:
+        print(f"⚠️ [Meta Sync] Personal pages error: {e}")
+
+    # 2. Business Manager pages (owned + client)
+    try:
+        biz_res = requests.get(
+            "https://graph.facebook.com/v22.0/me/businesses",
+            params={"fields": "id,name", "limit": "50", "access_token": token},
+            timeout=12,
+        ).json()
+        for biz in biz_res.get("data", []):
+            biz_id = biz.get("id")
+            biz_name = biz.get("name", "")
+            for edge, prefix in [("owned_pages", "business"), ("client_pages", "client_of")]:
+                try:
+                    p_res = requests.get(
+                        f"https://graph.facebook.com/v22.0/{biz_id}/{edge}",
+                        params={
+                            "fields": "id,name,access_token,instagram_business_account{id,username,followers_count}",
+                            "limit": "200",
+                            "access_token": token,
+                        },
+                        timeout=12,
+                    ).json()
+                    for p in p_res.get("data", []):
+                        _add_page(p, f"{prefix}:{biz_name}")
+                except Exception as e:
+                    print(f"⚠️ [Meta Sync] {biz_name} {edge} error: {e}")
+    except Exception as e:
+        print(f"⚠️ [Meta Sync] Businesses error: {e}")
+
+    # 3. Accessible Ad Accounts
+    try:
+        ad_res = requests.get(
+            "https://graph.facebook.com/v22.0/me/adaccounts",
+            params={"fields": "account_id,id,name", "limit": "200", "access_token": token},
+            timeout=12,
+        ).json()
+        for act in ad_res.get("data", []):
+            raw_id = str(act.get("account_id") or act.get("id", "")).replace("act_", "").strip()
+            if raw_id:
+                ad_accounts.add(raw_id)
+    except Exception as e:
+        print(f"⚠️ [Meta Sync] Ad accounts error: {e}")
+
+    return all_pages, ad_accounts
+
+
+def _propagate_meta_token(long_lived_token: str, db: Session, target_client_id: Optional[str] = None):
+    """Update all matching clients with a fresh User/System token and fresh Page tokens."""
+    from database import set_config
+    set_config("meta_agency_token", long_lived_token)
+
+    all_pages, ad_accounts = _collect_meta_assets(long_lived_token)
+    ig_to_page = {
+        p["ig_account_id"]: p
+        for p in all_pages.values()
+        if p.get("ig_account_id")
+    }
+
+    updated_clients = []
+    clients = db.query(Client).all()
+    for c in clients:
+        c_fb_id = (c.fb_page_id or "").strip()
+        c_ig_id = (c.ig_user_id or "").strip()
+        c_ad_id = (c.ad_account_id or "").replace("act_", "").strip()
+
+        matched_page = all_pages.get(c_fb_id) or ig_to_page.get(c_ig_id)
+        is_target = (target_client_id is not None and c.id == target_client_id)
+        has_ad_match = (c_ad_id and c_ad_id in ad_accounts)
+
+        if matched_page or is_target or has_ad_match:
+            c.ig_access_token = long_lived_token
+            if matched_page and matched_page.get("fb_page_token"):
+                c.fb_page_token = matched_page["fb_page_token"]
+            elif is_target or has_ad_match:
+                c.fb_page_token = long_lived_token
+            c.ad_account_error = None
+            updated_clients.append(c.name)
+
+    db.commit()
+    META_PAGES_CACHE.clear()
+    print(f"✅ [Meta Token Propagate] Updated {len(updated_clients)} clients: {updated_clients}")
+    return updated_clients, len(all_pages), len(ad_accounts)
+
+
+def _background_resync_all_meta_ads():
+    """Re-sync Meta Ads (current month + previous month if day <= 10) after token refresh."""
+    from database import SessionLocal
+    from services.meta_ads import sync_campaign_metrics_for_client
+    from datetime import datetime, timedelta
+    db = SessionLocal()
+    try:
+        now = datetime.utcnow().date()
+        ranges = [(now.replace(day=1).strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d"))]
+        if now.day <= 10:
+            prev_end = now.replace(day=1) - timedelta(days=1)
+            prev_start = prev_end.replace(day=1)
+            ranges.append((prev_start.strftime("%Y-%m-%d"), prev_end.strftime("%Y-%m-%d")))
+
+        clients = db.query(Client).filter(Client.ad_account_id.isnot(None)).all()
+        for c in clients:
+            for s, e in ranges:
+                try:
+                    sync_campaign_metrics_for_client(c.id, db, s, e)
+                except Exception as ex:
+                    print(f"[Meta Reconnect Ads Sync] {c.name} ({s}..{e}) error: {ex}")
+    finally:
+        db.close()
+
+
 @router.get("/auth/instagram/connect/{client_id}")
 def connect_meta(client_id: str):
     state = client_id
@@ -364,9 +513,10 @@ def connect_meta(client_id: str):
     return RedirectResponse(url=fb_auth_url)
 
 @router.get("/auth/instagram/callback")
-def meta_callback(code: str, state: str, db: Session = Depends(get_db)):
-    client_id = state
-    print(f"[Meta OAuth Callback] Received callback for client: {client_id} with code: {code[:10]}...")
+def meta_callback(code: str, state: str, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    is_portal = state.startswith("portal:")
+    client_id = state.split("portal:", 1)[1] if is_portal else state
+    print(f"[Meta OAuth Callback] Received callback for client: {client_id} (portal={is_portal}) with code: {code[:10]}...")
     token_url = (
         f"https://graph.facebook.com/v22.0/oauth/access_token?"
         f"client_id={META_APP_ID}&"
@@ -381,6 +531,8 @@ def meta_callback(code: str, state: str, db: Session = Depends(get_db)):
     if not short_token:
         error_msg = short_token_res.get("error", {}).get("message", "Unknown Meta Error")
         print(f"❌ [Meta OAuth Callback] Token Exchange Failed: {error_msg}")
+        if is_portal:
+            return RedirectResponse(url=f"{FRONTEND_URL}/client/{client_id}?meta_error=token_failed")
         return RedirectResponse(url=f"{FRONTEND_URL}/admin/dashboard?meta_error=token_failed")
 
     print(f"[Meta OAuth Callback] Exchanging short-lived token for long-lived exchange token...")
@@ -392,17 +544,67 @@ def meta_callback(code: str, state: str, db: Session = Depends(get_db)):
         f"fb_exchange_token={short_token}"
     )
     long_token_res = requests.get(long_token_url).json()
-    long_lived_token = long_token_res.get("access_token")
+    long_lived_token = long_token_res.get("access_token") or short_token
 
-    client = db.query(Client).filter(Client.id == client_id).first()
-    if client and long_lived_token:
-        client.ig_access_token = long_lived_token
-        db.commit()
-        print(f"✅ [Meta OAuth Callback] Stored long-lived token for client: {client_id}")
+    if long_lived_token:
+        _propagate_meta_token(long_lived_token, db, target_client_id=client_id)
+        background_tasks.add_task(_background_resync_all_meta_ads)
     else:
-        print(f"⚠️ [Meta OAuth Callback] Client not found or long-lived token empty (client: {client_id})")
+        print(f"⚠️ [Meta OAuth Callback] Long-lived token empty (client: {client_id})")
 
+    if is_portal:
+        return RedirectResponse(url=f"{FRONTEND_URL}/client/{client_id}?meta_reconnected=true")
     return RedirectResponse(url=f"{FRONTEND_URL}/admin/dashboard?link_client={client_id}&meta_connected=true")
+
+
+class BulkMetaTokenRequest(BaseModel):
+    access_token: str
+    exchange_for_long_lived: Optional[bool] = True
+
+
+@router.post("/auth/meta/bulk-refresh")
+def bulk_refresh_meta_token(
+    req: BulkMetaTokenRequest,
+    background_tasks: BackgroundTasks,
+    current_user: AuthIdentity = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    token = req.access_token.strip()
+    if not token:
+        raise HTTPException(status_code=400, detail="access_token is required.")
+
+    final_token = token
+    if req.exchange_for_long_lived and META_APP_ID and META_APP_SECRET:
+        try:
+            ex_res = requests.get(
+                "https://graph.facebook.com/v22.0/oauth/access_token",
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": META_APP_ID,
+                    "client_secret": META_APP_SECRET,
+                    "fb_exchange_token": token,
+                },
+                timeout=10,
+            ).json()
+            if ex_res.get("access_token"):
+                final_token = ex_res["access_token"]
+        except Exception as e:
+            print(f"[Meta Bulk Refresh] Long-lived exchange skipped: {e}")
+
+    # Validate token first
+    me_res = requests.get(f"https://graph.facebook.com/v22.0/me?access_token={final_token}", timeout=10).json()
+    if "error" in me_res:
+        raise HTTPException(status_code=400, detail=f"Invalid Meta token: {me_res['error'].get('message')}")
+
+    updated_clients, page_count, ad_count = _propagate_meta_token(final_token, db)
+    background_tasks.add_task(_background_resync_all_meta_ads)
+    return {
+        "success": True,
+        "meta_user": me_res.get("name") or me_res.get("id"),
+        "pages_found": page_count,
+        "ad_accounts_found": ad_count,
+        "updated_clients": updated_clients,
+    }
 
 
 # ── PAGE SELECTION & LINKING (THE CROSS-CONTAMINATION FIX) ──

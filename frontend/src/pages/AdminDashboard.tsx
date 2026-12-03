@@ -1087,13 +1087,29 @@ export default function AdminDashboard() {
               </div>
             ) : (
               <>
-                <div className="mb-6">
-                  <h2 className="text-2xl font-bold text-[#1a1a1a] mb-1 font-heading">
-                    Link Facebook & Instagram Pages
-                  </h2>
-                  <p className="text-gray-400 text-sm font-medium">
-                    Select a page and assign it to a client to save the mapping.
-                  </p>
+                <div className="mb-6 flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-2xl font-bold text-[#1a1a1a] mb-1 font-heading">
+                      Link Facebook & Instagram Pages
+                    </h2>
+                    <p className="text-gray-400 text-sm font-medium">
+                      Select a page and assign it to a client to save the mapping.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.setItem("linking_client_name", pagePickerClientName);
+                      const backendBase =
+                        window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+                          ? ""
+                          : "https://giving-curiosity-production-08c8.up.railway.app";
+                      window.location.href = `${backendBase}/api/auth/instagram/connect/${pagePickerClientId}`;
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-[11px] font-bold font-heading shrink-0 transition"
+                  >
+                    Reconnect Meta
+                  </button>
                 </div>
 
                 {pagesLoading ? (
@@ -1107,6 +1123,30 @@ export default function AdminDashboard() {
                       <div className="flex items-center justify-center gap-2 py-2 text-[10px] text-gray-400 bg-gray-50/50 rounded-xl border border-gray-100/50 animate-pulse mb-1 select-none">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[#113a87]" />
                         <span>Searching Business Accounts for additional pages...</span>
+                      </div>
+                    )}
+                    {!isFetchingMeta && metaPages.length === 0 && (
+                      <div className="text-center py-8 px-4 rounded-2xl bg-amber-50/70 border border-amber-200/70 space-y-3">
+                        <p className="text-sm font-bold text-amber-900 font-heading">
+                          Meta session expired or no pages returned
+                        </p>
+                        <p className="text-xs text-amber-700">
+                          Click below to log into Meta once — this automatically refreshes tokens for all connected pages & ad accounts.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            localStorage.setItem("linking_client_name", pagePickerClientName);
+                            const backendBase =
+                              window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+                                ? ""
+                                : "https://giving-curiosity-production-08c8.up.railway.app";
+                            window.location.href = `${backendBase}/api/auth/instagram/connect/${pagePickerClientId}`;
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs font-bold font-heading transition"
+                        >
+                          Log in with Meta to Reconnect
+                        </button>
                       </div>
                     )}
                     {metaPages.map((page) => {

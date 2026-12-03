@@ -114,6 +114,7 @@ def get_client_facebook_stats(client_keys: dict, month=None, year=None) -> dict:
 
     page_id       = (client_keys.get("fb_page_id") or "").strip()
     token         = (client_keys.get("fb_page_token") or "").strip()
+    ads_token     = (client_keys.get("ig_access_token") or "").strip() or token
     ad_account_id = client_keys.get("ad_account_id", "")
 
     _log(f"Starting fetch — page_id={page_id!r}  month={target_month}/{target_year}  has_token={bool(token)}  has_ad_account={bool(ad_account_id)}")
@@ -126,7 +127,7 @@ def get_client_facebook_stats(client_keys: dict, month=None, year=None) -> dict:
         }
 
     try:
-        return _fetch_real_data(page_id, token, target_month, target_year, ad_account_id)
+        return _fetch_real_data(page_id, token, target_month, target_year, ad_account_id, ads_token=ads_token)
     except Exception as exc:
         _log(f"FATAL error: {exc}")
         import traceback
@@ -140,7 +141,7 @@ def get_client_facebook_stats(client_keys: dict, month=None, year=None) -> dict:
 
 # ── Core Fetch Pipeline ───────────────────────────────────────────────────────
 
-def _fetch_real_data(page_id: str, token: str, month: int, year: int, ad_account_id: str) -> dict:
+def _fetch_real_data(page_id: str, token: str, month: int, year: int, ad_account_id: str, ads_token: str = None) -> dict:
 
     # ── 0. Validate credentials (page-scoped; do not use /me for page tokens) ─
     page_status = validate_fb_page_access(page_id, token)
@@ -156,7 +157,7 @@ def _fetch_real_data(page_id: str, token: str, month: int, year: int, ad_account
     # ── 2. Paid data ────────────────────────────────────────────────────────
     if ad_account_id:
         print(f"\n[MERGE DEBUG] FB Ad account ID found: {ad_account_id}, triggering paid fetch...")
-        paid_data   = _fetch_all_paid_data(ad_account_id, token, month, year)
+        paid_data   = _fetch_all_paid_data(ad_account_id, ads_token or token, month, year)
         debug_paid_msg = paid_data.get("debug_msg", "")
     else:
         print("\n[MERGE DEBUG] FB No Ad account ID provided. Paid data will be zero.")
