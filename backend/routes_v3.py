@@ -391,7 +391,7 @@ def get_facebook_insights_tab(
 # ── GET ALL REPORTS (THE ARCHIVE) ────────────────────────
 
 @router_v3.get("/reports")
-def get_all_reports(db: Session = Depends(get_db)):
+def get_all_reports(admin=Depends(require_admin), db: Session = Depends(get_db)):
     """Fetches a list of all generated reports from the database vault."""
     import time
     from services.egress_logger import log_egress
@@ -427,7 +427,9 @@ def get_all_reports(db: Session = Depends(get_db)):
 # Deprecated duplicate get_single_report endpoint removed. Handled by backend/main.py.
 
 @router_v3.get("/clients/{client_id}/analytics")
-def get_client_analytics(client_id: str, month: str = None, year: str = None, db: Session = Depends(get_db)):
+def get_client_analytics(client_id: str, month: str = None, year: str = None, current_user: AuthIdentity = Depends(require_client), db: Session = Depends(get_db)):
+    if current_user.role in ("client", "employee") and current_user.client_id != client_id:
+        raise HTTPException(status_code=403, detail="Forbidden: Access to another tenant's analytics is denied.")
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found.")
@@ -505,7 +507,7 @@ def get_client_analytics(client_id: str, month: str = None, year: str = None, db
 
 # Debug endpoint to inspect stored Facebook data
 @router_v3.get("/debug/client/{client_id}/facebook-data")
-def debug_client_facebook_data(client_id: str, month: str = None, year: str = None, db: Session = Depends(get_db)):
+def debug_client_facebook_data(client_id: str, month: str = None, year: str = None, admin=Depends(require_admin), db: Session = Depends(get_db)):
     from datetime import datetime
     from facebook import get_client_facebook_stats
     client = db.query(Client).filter(Client.id == client_id).first()
@@ -811,7 +813,7 @@ class AdBudgetRequest(BaseModel):
     budget: float
 
 @router_v3.post("/clients/{client_id}/ad-budget")
-def update_ad_budget(client_id: str, req: AdBudgetRequest, db: Session = Depends(get_db)):
+def update_ad_budget(client_id: str, req: AdBudgetRequest, admin=Depends(require_admin), db: Session = Depends(get_db)):
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found.")
@@ -821,7 +823,9 @@ def update_ad_budget(client_id: str, req: AdBudgetRequest, db: Session = Depends
     return {"success": True, "budget": client.monthly_ad_budget}
 
 @router_v3.post("/clients/{client_id}/sync-ads")
-def manual_sync_ads(client_id: str, start: str = None, end: str = None, platform: str = "meta", db: Session = Depends(get_db)):
+def manual_sync_ads(client_id: str, start: str = None, end: str = None, platform: str = "meta", current_user: AuthIdentity = Depends(require_client), db: Session = Depends(get_db)):
+    if current_user.role in ("client", "employee") and current_user.client_id != client_id:
+        raise HTTPException(status_code=403, detail="Forbidden: Access to another tenant's ad sync is denied.")
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found.")
