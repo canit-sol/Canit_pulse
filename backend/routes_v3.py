@@ -546,8 +546,11 @@ def get_ad_performance(
     start: str = None,
     end: str = None,
     platform: str = "meta",
+    current_user: AuthIdentity = Depends(require_client),
     db: Session = Depends(get_db)
 ):
+    if current_user.role in ("client", "employee") and current_user.client_id != client_id:
+        raise HTTPException(status_code=403, detail="Forbidden: Access to another tenant's ad data is denied.")
     import time
     from datetime import datetime, timedelta
     from services.egress_logger import log_egress

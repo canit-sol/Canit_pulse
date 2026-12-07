@@ -610,7 +610,11 @@ def bulk_refresh_meta_token(
 # ── PAGE SELECTION & LINKING (THE CROSS-CONTAMINATION FIX) ──
 
 @router.get("/clients/{client_id}/meta-pages")
-def get_meta_pages(client_id: str, db: Session = Depends(get_db)):
+def get_meta_pages(
+    client_id: str,
+    current_user: AuthIdentity = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found.")
@@ -791,6 +795,7 @@ def get_meta_pages(client_id: str, db: Session = Depends(get_db)):
 def link_page_to_client(
     client_id: str,
     data: LinkPageRequest,
+    current_user: AuthIdentity = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
     client = db.query(Client).filter(Client.id == client_id).first()
