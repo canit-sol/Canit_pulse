@@ -739,6 +739,34 @@ def refresh_report_for_month(client_id: str, current_user: AuthIdentity = Depend
     ).first()
 
     if existing:
+        # Never overwrite valid cached platform data with an API/token error
+        prev_data = existing.ig_data if isinstance(existing.ig_data, dict) else {}
+        prev_platforms = prev_data.get("platforms", {})
+        prev_ig = prev_platforms.get("instagram") or {}
+        prev_fb = prev_platforms.get("facebook") or {}
+        prev_yt = prev_platforms.get("youtube") or {}
+
+        ig_failed = instagram_data.get("status") == "error"
+        fb_failed = facebook_data.get("status") == "error"
+
+        if ig_failed and (prev_ig.get("status") == "success" or prev_ig.get("posts")):
+            instagram_data = prev_ig
+            ig_posts = prev_ig.get("posts", [])
+        if fb_failed and (prev_fb.get("status") == "success" or prev_fb.get("posts")):
+            facebook_data = prev_fb
+            fb_posts = prev_fb.get("posts", [])
+        if (not youtube_data or youtube_data.get("status") == "error") and prev_yt.get("status") == "success":
+            youtube_data = prev_yt
+
+        if ig_failed and fb_failed and (prev_ig.get("posts") or prev_fb.get("posts")):
+            return {"status": "preserved_cached", "report_id": existing.id, "month": month, "year": year, "posts_fetched": len(ig_posts) + len(fb_posts)}
+
+        full_stats["platforms"]["instagram"] = instagram_data
+        full_stats["platforms"]["facebook"] = facebook_data
+        full_stats["platforms"]["youtube"] = youtube_data
+        full_stats["instagram_data"] = {k: v for k, v in instagram_data.items() if k != "posts"}
+        full_stats["posts"] = ig_posts
+
         from sqlalchemy.orm.attributes import flag_modified
         existing.ig_data = dict(full_stats)
         flag_modified(existing, "ig_data")
