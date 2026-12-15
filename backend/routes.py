@@ -1183,6 +1183,7 @@ def list_clients(current_user: AuthIdentity = Depends(require_admin), db: Sessio
                 "website_url": c.website_url,
                 "brand_color": c.brand_color,
                 "status": dynamic_status,
+                "is_deleted": bool(getattr(c, "is_deleted", False)),
                 "seo_pdf_filename": c.seo_pdf_filename,
                 "seo_pdf_uploaded_at": c.seo_pdf_uploaded_at.isoformat() if c.seo_pdf_uploaded_at else None,
                 "client_logo_url": c.client_logo_url,

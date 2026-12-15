@@ -768,6 +768,9 @@ export default function AdminDashboard() {
       c.industry?.toLowerCase().includes(search.toLowerCase())
   );
 
+  const activeClients = filtered.filter((c: any) => !c.is_deleted);
+  const deletedClients = filtered.filter((c: any) => c.is_deleted);
+
   const togglePlatform = (dayNum: number, platform: 'li' | 'fb') => {
     setPlannedDates(prev => prev.map(d => {
       if (d.day === dayNum) {
@@ -849,8 +852,9 @@ export default function AdminDashboard() {
             <p className="text-gray-400 text-sm font-medium">Loading brands...</p>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 stagger-children">
-            {filtered.map((client) => (
+            {activeClients.map((client) => (
               <div key={client.id} className="relative group">
                 <ClientCard
                   id={client.id}
@@ -944,13 +948,56 @@ export default function AdminDashboard() {
               </div>
             ))}
 
-            {filtered.length === 0 && (
+            {activeClients.length === 0 && deletedClients.length === 0 && (
               <div className="col-span-full py-28 text-center border border-dashed border-gray-200/80 rounded-[28px] bg-white/30 backdrop-blur-sm">
                 <Filter className="text-gray-300 mx-auto mb-3" size={36} />
                 <p className="text-gray-400 font-medium text-sm">No brands found</p>
               </div>
             )}
           </div>
+
+          {deletedClients.length > 0 && (
+            <>
+              <div className="my-8 flex items-center gap-4">
+                <div className="h-px flex-1 bg-gray-200" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400 font-heading">
+                  Deleted / Inactive Clients
+                </span>
+                <div className="h-px flex-1 bg-gray-200" />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 opacity-55 grayscale">
+                {deletedClients.map((client) => (
+                  <div key={client.id} className="relative group">
+                    <ClientCard
+                      id={client.id}
+                      name={client.name}
+                      industry={client.industry}
+                      handle={client.instagram_handle}
+                      website_url={client.website_url}
+                      isInstagramConnected={!!client.ig_user_id}
+                      isFacebookConnected={!!client.fb_page_id}
+                      isYoutubeConnected={!!client.youtube_channel_id}
+                      isGoogleAdsConnected={!!client.google_ads_customer_id}
+                      isGenerating={generating === client.id}
+                      onGenerate={() => handleGenerateReport(client.id)}
+                      onClick={() => navigate(`/client/${client.id}`)}
+                      seoPdfFilename={client.seo_pdf_filename}
+                      seoPdfUploadedAt={client.seo_pdf_uploaded_at}
+                      onUploadSeoPdf={() => openMonthlySeoUploadModal(client.id, client.name)}
+                      onConnectYoutube={() => openConnectYoutubeModal(client.id, client.name)}
+                      onConnectGoogleAds={() => openConnectGoogleAdsModal(client.id, client.name)}
+                      onConnectInstagram={() => openPagePicker(client.id, client.name)}
+                      onConnectFacebook={() => openPagePicker(client.id, client.name)}
+                      isUploadingSeo={uploadingClientId === client.id}
+                      isHr={currentUser.role === 'hr'}
+                      seoReports={(client as any).seo_reports || []}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          </>
         )}
         </div>
       </main>

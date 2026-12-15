@@ -213,6 +213,22 @@ except Exception as e:
     print(f"[DB] _ensure_google_ads_columns skipped: {e}")
 
 
+def _ensure_is_deleted_column():
+    insp = inspect(engine)
+    if 'clients' in insp.get_table_names():
+        cols = [c['name'] for c in insp.get_columns('clients')]
+        if 'is_deleted' not in cols:
+            with engine.connect() as conn:
+                conn.execute(text("ALTER TABLE clients ADD COLUMN is_deleted BOOLEAN DEFAULT FALSE;"))
+                conn.commit()
+                print("Added missing 'is_deleted' column to clients table.")
+
+try:
+    _ensure_is_deleted_column()
+except Exception as e:
+    print(f"[DB] _ensure_is_deleted_column skipped: {e}")
+
+
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 Base = declarative_base()
 
@@ -269,6 +285,7 @@ class Client(Base):
     
     # Brand Management
     purpose                = Column(String, nullable=True)
+    is_deleted             = Column(Boolean, default=False)
     
     reports     = relationship("Report", back_populates="client")
     users       = relationship("User", back_populates="client")

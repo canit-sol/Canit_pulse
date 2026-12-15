@@ -66,6 +66,8 @@ def scheduled_social_reports_sync():
 
         clients = db.query(Client).all()
         for client in clients:
+            if getattr(client, "is_deleted", False):
+                continue
             if not (client.ig_access_token or client.fb_page_token):
                 continue
 
@@ -181,6 +183,9 @@ def update_client(client_id: str, client_data: ClientCreate, current_user: AuthI
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
+    client.is_deleted = True
+    db.commit()
+    return {"status": "soft_deleted", "client_id": client_id, "is_deleted": True}
         
     if client_data.website_url:
         import urllib.parse
@@ -218,6 +223,9 @@ def delete_client(client_id: str, current_user: AuthIdentity = Depends(require_a
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
+    client.is_deleted = True
+    db.commit()
+    return {"status": "soft_deleted", "client_id": client_id, "is_deleted": True}
     try:
         from database import ContentCalendar, Deliverable, Report, ClientAccess, Competitor, ClientBlog, AnalyticsSnapshot, User
         
