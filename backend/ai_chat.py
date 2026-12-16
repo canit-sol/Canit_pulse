@@ -128,7 +128,36 @@ def _format_posts_context(platform_data: dict) -> str:
     return "\n\n".join(sections)
 
 
-def chat_with_report(question: str, report_data: dict, platform_data: dict, history: list, context_str: Optional[str] = None) -> str:
+def _format_all_months_context(all_months_reports: list) -> str:
+    """Build a compact post + URL index across all other stored months for this client."""
+    if not all_months_reports:
+        return ""
+    lines = ["### OTHER STORED MONTHS (Posts & URLs):"]
+    seen_urls = set()
+    for rep in all_months_reports:
+        m_label = f"{rep.get('month', '')} {rep.get('year', '')}".strip()
+        raw = rep.get("ig_data") or {}
+        if not isinstance(raw, dict):
+            continue
+        plats = raw.get("platforms") or {}
+        ig_p = (plats.get("instagram") or {}).get("posts") or raw.get("posts") or []
+        fb_p = (plats.get("facebook") or {}).get("posts") or []
+        for pname, plist in [("IG", ig_p), ("FB", fb_p)]:
+            for p in plist:
+                url = p.get("permalink") or p.get("url") or ""
+                if url and url in seen_urls:
+                    continue
+                if url:
+                    seen_urls.add(url)
+                ts = str(p.get("timestamp") or "")[:10]
+                cap = (p.get("caption") or "").replace("\n", " ").strip()[:280]
+                reach = p.get("reach", 0)
+                likes = p.get("likes", 0)
+                lines.append(f"- [{m_label} | {pname} {ts}] Reach:{reach} Likes:{likes} | URL: {url or 'N/A'} | {cap}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def chat_with_report(question: str, report_data: dict, platform_data: dict, history: list, context_str: Optional[str] = None, all_months_reports: Optional[list] = None) -> str:
     """
     Answer questions about the report data.
     history = list of {"role": "user"/"assistant", "content": "..."}
@@ -140,12 +169,15 @@ def chat_with_report(question: str, report_data: dict, platform_data: dict, hist
     year  = report_data.get("year", "")
 
     posts_context = _format_posts_context(platform_data)
+    other_months_context = _format_all_months_context(all_months_reports or [])
 
-    system = f"""You are a senior social media strategist analyzing {client_name}'s {month} {year} report.
+    system = f"""You are a senior social media strategist analyzing {client_name}'s {month} {year} report (with access to all stored months below).
 
 {context_str if context_str else ""}
 
 {posts_context if posts_context else ""}
+
+{other_months_context if other_months_context else ""}
 
 Use the data above to answer questions directly. Keep responses natural and conversational — avoid repeating the same structure every time. Match the tone and depth to what the user asked. If they ask a specific question, give a specific answer. If they ask for a broad analysis, give a structured breakdown. Always cite exact numbers and include the post URLs (permalinks) whenever referencing or listing posts."""
 

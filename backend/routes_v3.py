@@ -294,7 +294,16 @@ def report_chat(
             "year": report.year,
         }
         
-        answer = chat_with_report(req.question, report_data, ig, req.history, req.context)
+        other_reports = db.query(Report).filter(
+            Report.client_id == report.client_id,
+            Report.id != report.id
+        ).all()
+        all_months_reports = [
+            {"month": r.month, "year": r.year, "ig_data": r.ig_data or {}}
+            for r in other_reports
+        ]
+
+        answer = chat_with_report(req.question, report_data, ig, req.history, req.context, all_months_reports=all_months_reports)
         return {"answer": answer}
 
     except Exception as e:
