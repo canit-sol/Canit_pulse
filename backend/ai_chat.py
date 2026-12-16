@@ -88,6 +88,46 @@ Do NOT use bullet points. Write in flowing prose. Keep it under 80 words. Sound 
             return f"Overview for {client_name} covering {month} {year} across active social media channels."
 
 
+def _format_posts_context(platform_data: dict) -> str:
+    """Extract all posts (IG, FB, YouTube) with full metrics and URLs for the chatbot."""
+    if not isinstance(platform_data, dict):
+        return ""
+
+    platforms = platform_data.get("platforms") or {}
+    ig_posts = (platforms.get("instagram") or {}).get("posts") or platform_data.get("posts") or []
+    fb_posts = (platforms.get("facebook") or {}).get("posts") or []
+    yt_posts = (platforms.get("youtube") or {}).get("videos") or (platforms.get("youtube") or {}).get("posts") or []
+
+    sections = []
+
+    def _fmt_list(items, label):
+        if not items:
+            return
+        lines = [f"### {label} ({len(items)} items):"]
+        for idx, p in enumerate(items, 1):
+            url = p.get("permalink") or p.get("url") or p.get("link") or "N/A"
+            mtype = p.get("media_type") or p.get("type") or "POST"
+            ts = str(p.get("timestamp") or p.get("published_at") or "")[:10]
+            caption = (p.get("caption") or p.get("title") or "").replace("\n", " ").strip()[:120]
+            reach = p.get("reach", 0)
+            imp = p.get("impressions", p.get("views", 0))
+            likes = p.get("likes", 0)
+            comments = p.get("comments", 0)
+            shares = p.get("shares", 0)
+            saves = p.get("saves", 0)
+            boosted = " [BOOSTED]" if p.get("is_boosted") else ""
+            lines.append(
+                f"{idx}. [{ts}] {mtype}{boosted} | Reach: {reach}, Imp: {imp}, Likes: {likes}, Comments: {comments}, Shares: {shares}, Saves: {saves} | URL: {url} | Caption: {caption}"
+            )
+        sections.append("\n".join(lines))
+
+    _fmt_list(ig_posts, "Instagram Posts")
+    _fmt_list(fb_posts, "Facebook Posts")
+    _fmt_list(yt_posts, "YouTube Videos")
+
+    return "\n\n".join(sections)
+
+
 def chat_with_report(question: str, report_data: dict, platform_data: dict, history: list, context_str: Optional[str] = None) -> str:
     """
     Answer questions about the report data.
@@ -99,11 +139,15 @@ def chat_with_report(question: str, report_data: dict, platform_data: dict, hist
     month = report_data.get("month", "")
     year  = report_data.get("year", "")
 
+    posts_context = _format_posts_context(platform_data)
+
     system = f"""You are a senior social media strategist analyzing {client_name}'s {month} {year} report.
 
 {context_str if context_str else ""}
 
-Use the data above to answer questions directly. Keep responses natural and conversational — avoid repeating the same structure every time. Match the tone and depth to what the user asked. If they ask a specific question, give a specific answer. If they ask for a broad analysis, give a structured breakdown. Always cite numbers from the data."""
+{posts_context if posts_context else ""}
+
+Use the data above to answer questions directly. Keep responses natural and conversational — avoid repeating the same structure every time. Match the tone and depth to what the user asked. If they ask a specific question, give a specific answer. If they ask for a broad analysis, give a structured breakdown. Always cite exact numbers and include the post URLs (permalinks) whenever referencing or listing posts."""
 
     contents = []
     for h in history[-6:]:
