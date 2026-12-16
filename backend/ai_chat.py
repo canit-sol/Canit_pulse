@@ -108,7 +108,7 @@ def _format_posts_context(platform_data: dict) -> str:
             url = p.get("permalink") or p.get("url") or p.get("link") or "N/A"
             mtype = p.get("media_type") or p.get("type") or "POST"
             ts = str(p.get("timestamp") or p.get("published_at") or "")[:10]
-            caption = (p.get("caption") or p.get("title") or "").replace("\n", " ").strip()[:120]
+            caption = (p.get("caption") or p.get("title") or "").replace("\n", " ").strip()[:500]
             reach = p.get("reach", 0)
             imp = p.get("impressions", p.get("views", 0))
             likes = p.get("likes", 0)
@@ -155,15 +155,34 @@ Use the data above to answer questions directly. Keep responses natural and conv
         contents.append(types.Content(role=role, parts=[types.Part.from_text(text=h["content"])]))
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=question)]))
 
-    res = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            systemInstruction=system,
-            temperature=0.6,
-        ),
-    )
+    answer = ""
     try:
-        return res.text.strip() if res.text else ""
-    except (ValueError, AttributeError):
-        return ""
+        res = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                systemInstruction=system,
+                temperature=0.6,
+            ),
+        )
+        answer = res.text.strip() if res.text else ""
+    except Exception as e:
+        print(f"[WARN] Gemini chat failed ({e}), falling back to Groq...")
+
+    if not answer:
+        try:
+            groq_msgs = [{"role": "system", "content": system}]
+            for h in history[-6:]:
+                groq_msgs.append({"role": "user" if h["role"] == "user" else "assistant", "content": h["content"]})
+            groq_msgs.append({"role": "user", "content": question})
+            groq_res = groq_client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=groq_msgs,
+                temperature=0.6,
+                max_tokens=1024,
+            )
+            answer = groq_res.choices[0].message.content.strip()
+        except Exception as e2:
+            print(f"[ERROR] Both Gemini and Groq chat failed: {e2}")
+
+    return answer
